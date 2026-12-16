@@ -74,6 +74,64 @@ test.describe('ACV Vienna - adhesion', () => {
     await email.fill('adresse-invalide');
     expect(await email.evaluate((element) => (element as HTMLInputElement).validity.typeMismatch)).toBe(true);
   });
+
+  test('le formulaire complet valide les donnees fictives sans etre soumis', async ({ page }) => {
+    await page.goto(SITE_ROOT);
+    await page.getByRole('link', { name: 'Adhérer', exact: true }).click();
+    await expect(page).toHaveURL(`${SITE_ROOT}/adhesion/`);
+
+    const form = page.locator('form').first();
+    const email = form.locator('input[name="acv[email]"]');
+    const consent = form.locator('input[name="acv_consent"]');
+
+    await expect(form.locator('input[name="acv_website"]')).toBeVisible();
+    await expect(form.locator('input[name="acv_website"]')).not.toHaveAttribute('required');
+
+    await form.locator('input[name="acv[first_name]"]').fill('Camille');
+    await form.locator('input[name="acv[last_name]"]').fill('Testeur');
+    await email.fill('adresse-invalide');
+    await form.locator('input[name="acv[phone]"]').fill('+436601234567');
+    await form.locator('input[name="acv[city]"]').fill('1010 Wien');
+    await form.locator('input[name="acv[since]"]').fill('2020');
+    await form.getByLabel('Membre sympathisant').check();
+    await form.getByLabel('La semaine culturelle').check();
+    await form.getByLabel('Projets au Cameroun').check();
+    await form.getByLabel("L'accueil des nouveaux arrivants").check();
+    await form.getByLabel('Le football 2zéro').check();
+    await form.getByLabel('Les sorties enfants et familles').check();
+    await form.locator('textarea[name="acv[message]"]').fill('Message de test fictif.');
+
+    const emailValidation = await email.evaluate((element) => {
+      const input = element as HTMLInputElement;
+      input.reportValidity();
+      return {
+        typeMismatch: input.validity.typeMismatch,
+        message: input.validationMessage,
+      };
+    });
+    expect(emailValidation.typeMismatch).toBe(true);
+    expect(emailValidation.message).not.toBe('');
+    await email.fill('camille.testeur@example.com');
+
+    expect(await form.evaluate((element) => (element as HTMLFormElement).checkValidity())).toBe(false);
+    const consentValidation = await consent.evaluate((element) => {
+      const input = element as HTMLInputElement;
+      input.reportValidity();
+      return {
+        valueMissing: input.validity.valueMissing,
+        message: input.validationMessage,
+      };
+    });
+    expect(consentValidation.valueMissing).toBe(true);
+    expect(consentValidation.message).not.toBe('');
+
+    await consent.check();
+    expect(await form.evaluate((element) => (element as HTMLFormElement).checkValidity())).toBe(true);
+    await expect(form.getByLabel('Membre sympathisant')).toBeChecked();
+    await expect(form.getByLabel('La semaine culturelle')).toBeChecked();
+    await expect(form.getByLabel('Projets au Cameroun')).toBeChecked();
+    await expect(consent).toBeChecked();
+  });
 });
 
 test.describe('ACV Vienna - projets', () => {
@@ -108,9 +166,11 @@ test.describe('ACV Vienna - langues', () => {
   test('le selecteur permet de revenir a la version FR', async ({ page }) => {
     await page.goto(`${SITE_ROOT}/en/`);
 
-    await page.getByRole('navigation', { name: 'Language' }).first()
-      .getByRole('link', { name: 'FR', exact: true })
-      .click();
+    const languageNavigation = page.getByRole('navigation', { name: 'Language' }).first();
+    if (!(await languageNavigation.isVisible())) {
+      await page.getByRole('button', { name: 'Open menu' }).click();
+    }
+    await languageNavigation.getByRole('link', { name: 'FR', exact: true }).click();
 
     await expect(page).toHaveURL(`${SITE_ROOT}/`);
     await expect(page.locator('html')).toHaveAttribute('lang', 'fr-FR');
@@ -120,15 +180,22 @@ test.describe('ACV Vienna - langues', () => {
     { code: 'EN', path: '/en/', locale: 'en-GB' },
     { code: 'DE', path: '/de/', locale: 'de-AT' },
   ]) {
-    test(`le selecteur ouvre la version ${language.code} localisee`, async ({ page }) => {
+    test(`le selecteur ouvre la page ${language.code} avec le contenu actuellement affiche`, async ({ page }) => {
       await page.goto(SITE_ROOT);
 
       const languageNavigation = page.getByRole('navigation', { name: 'Langue' }).first();
+      if (!(await languageNavigation.isVisible())) {
+        await page.getByRole('button', { name: 'Ouvrir le menu' }).click();
+      }
       await languageNavigation.getByRole('link', { name: language.code, exact: true }).click();
 
       await expect(page).toHaveURL(`${SITE_ROOT}${language.path}`);
       await expect(page.locator('html')).toHaveAttribute('lang', language.locale);
-      await expect(page.getByRole('heading', { level: 1 })).not.toHaveText('Actualités');
+      await expect(page).toHaveTitle('Actualités - ACV Vienna');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Actualités');
+      await expect(page.getByText("Communiqués officiels, vie de l'association et événements à venir.")).toBeVisible();
+      await expect(page.getByText('No news has been published yet.')).toBeVisible();
+      await expect(page.getByText(/Since 2004, the home of the Cameroonian community in Vienna/)).toBeVisible();
     });
   }
 });
